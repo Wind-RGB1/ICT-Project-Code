@@ -130,6 +130,7 @@ def redis_check(host, port, password) -> tuple[bool | None, str]:
             socket_connect_timeout=5,
             socket_timeout=5,
             decode_responses=True,
+            protocol=2,   # 兼容 DCS Redis 5.0（不支持 RESP3）
         )
         pong = client.ping()
         info = client.info("server")

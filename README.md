@@ -9,6 +9,7 @@
 智慧养老-工程开工包/
 ├── 00_工程执行清单.md       # 你的 12 天任务书（先看这个）
 ├── 01_RDS与Redis接入手册.md # "IDE 怎么连数据库"的疑问看这个
+├── 02_华为云控制台点选清单.md # 控制台只要点 9 下
 ├── README.md
 ├── docker-compose.yml       # 本机 MySQL 8.0 + Redis 7（与云上同构）
 ├── db/init.sql              # 5 张表 DDL + 演示基础数据
@@ -17,7 +18,11 @@
 │   ├── requirements.txt
 │   ├── .env.example         # 本机
 │   └── .env.cloud.example   # 云上 ECS
-├── scripts/check_conn.py    # RDS/DCS 三层连通性自检
+├── deploy/                  # ECS 一键部署（bootstrap / systemd / nginx / init_db）
+├── scripts/
+│   ├── check_conn.py        # RDS/DCS 三层连通性自检
+│   ├── local_env.ps1        # 没有 Docker 时起本地 MySQL+Redis
+│   └── api_smoke.py         # 28 项接口验收
 └── simulator/simulate.py    # 事件模拟器（纯标准库）
 ```
 
@@ -43,6 +48,37 @@ python simulate.py --reset
 **D1 验收"公网可访问"就看这个页面能不能在外网打开。**
 
 预期输出：健康检查 ok → 跌倒事件 level=3 → 自动建单 → 接单/到场/关闭 → 去重命中 → 日报 → 时效统计。
+
+## 本机没有 Docker？已经配好了（免安装、免管理员）
+
+这台机器没装 Docker、也没有管理员权限，所以备了一套本地 MySQL + Redis：
+
+```powershell
+.\scripts\local_env.ps1 start     # MySQL 8.0.29 → 127.0.0.1:3307，Redis 5.0.14 → 127.0.0.1:6379
+.\scripts\local_env.ps1 status
+.\scripts\local_env.ps1 stop
+```
+
+- 二进制在 workspace 根的 `tools\`，不进 Git。
+- 账号：`elder / elder123`，库：`elder_care`，演示数据已导入。
+- 起后端：
+
+```powershell
+cd backend
+$env:MYSQL_HOST="127.0.0.1"; $env:MYSQL_PORT="3307"
+$env:MYSQL_USER="elder"; $env:MYSQL_PASSWORD="elder123"; $env:MYSQL_DB="elder_care"
+$env:REDIS_HOST="127.0.0.1"; $env:REDIS_PORT="6379"
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+## 一条命令验收整条链路
+
+```powershell
+python scripts\api_smoke.py --base-url http://127.0.0.1:8000
+```
+
+覆盖健康检查、三级分级、去重、接单/到场/关闭、误报回流、脱敏日报、授权开关、响应时效、基线重建、异常码（404/409）。
+**全过 = 演示链路完好**（实测 28 项全通过），D10 联调和 D12 换机复现都跑它。
 
 ## 已实现的接口
 

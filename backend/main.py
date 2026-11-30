@@ -56,6 +56,7 @@ REDIS_CLIENT = redis.Redis(
     socket_timeout=2,
     retry=Retry(NoBackoff(), 0),
     health_check_interval=30,
+    protocol=2,   # DCS Redis 5.0 不支持 RESP3 的 HELLO，显式用 RESP2 避免降级告警
 )
 
 DEMO_MODE = os.getenv("DEMO_MODE", "1") == "1"

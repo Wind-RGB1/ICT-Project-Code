@@ -161,6 +161,8 @@ ssh -N -L 16379:<DCS内网地址>:6379 root@<ECS公网IP>
 | `1045 Access denied for user` | 账号或密码错；账号没授权该库 | 重置密码；`GRANT ALL ON elder_care.* TO 'elder'@'%';` |
 | `1049 Unknown database` | 库没建，或 `MYSQL_DB` 拼错 | 先建库 → 跑 `init.sql` |
 | `2059 Authentication plugin 'caching_sha2_password'` | pymysql 缺 `cryptography`（MySQL 8 默认认证插件） | `pip install cryptography`（requirements 里已包含） |
+| `1366 Incorrect string value`（插中文姓名时报） | 客户端按 GBK 读 UTF-8 的 SQL 文件（Windows 上必现） | `init.sql` 顶部已加 `SET NAMES utf8mb4;`；命令行再加 `--default-character-set=utf8mb4` |
+| 接口整体卡 20—30 秒才报错 | Redis 连不上时 redis-py 默认重试约 27 秒 | `backend/main.py` 已关重试、2s 超时（实测 2 秒降级）；再核对 DCS 白名单 |
 | `Redis NOAUTH Authentication required` | 实例要密码 | 加 `REDIS_PASSWORD` |
 | `Redis ConnectionError: refused` | 地址端口错，或不在同一 VPC | 核对内网地址；用 ECS 试 |
 | 偶发断连、超时 | 走了公网/隧道，不稳定 | 演示链路一律走内网 |
