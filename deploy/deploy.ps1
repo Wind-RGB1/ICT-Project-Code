@@ -1,4 +1,4 @@
-# Windows -> ECS one-click deploy.
+﻿# Windows -> ECS one-click deploy.
 # ASCII-only on purpose, so it runs in both PowerShell 5.1 and 7 without mojibake.
 #
 # Usage:
@@ -19,6 +19,21 @@ $kit = Split-Path -Parent $PSScriptRoot
 if (-not (Test-Path (Join-Path $kit "backend\main.py"))) {
     throw "Cannot find package root from $PSScriptRoot"
 }
+
+# Windows 上编辑过的 .sh 可能是 CRLF，传到 Linux 会让 bash 报 `\r: command not found`。
+# 打包前强制转 LF（幂等，只改换行符）。
+Write-Host "==> normalizing line endings (*.sh -> LF)" -ForegroundColor Cyan
+$fixed = 0
+Get-ChildItem $kit -Recurse -Filter *.sh -File | ForEach-Object {
+    $text = [System.IO.File]::ReadAllText($_.FullName)
+    $lf = $text -replace "`r`n", "`n"
+    if ($lf -ne $text) {
+        [System.IO.File]::WriteAllText($_.FullName, $lf, (New-Object System.Text.UTF8Encoding($false)))
+        Write-Host "    fixed $($_.Name)"
+        $fixed++
+    }
+}
+if ($fixed -eq 0) { Write-Host "    all LF already" }
 
 $sshArgs = @()
 if ($KeyPath) { $sshArgs = @("-i", $KeyPath) }
@@ -45,8 +60,16 @@ $localUnix = $tarball -replace '\\', '/'
 & scp @sshArgs $localUnix "${target}:$remoteTarball"
 if ($LASTEXITCODE -ne 0) { throw "scp failed" }
 
+Write-Host "==> ECS 开箱自检（不通过会停下）" -ForegroundColor Cyan
+& ssh @sshArgs $target "tar -xzf $remoteTarball -C $RemoteDir && rm -f $remoteTarball && bash $RemoteDir/deploy/precheck_ecs.sh"
+if ($LASTEXITCODE -ne 0) {
+    Write-Host ""
+    Write-Host "Precheck FAILED: 上面 [FAIL] 行说明这台 ECS 不满足要求（多半是架构或系统版本开错）。" -ForegroundColor Red
+    throw "precheck failed"
+}
+
 Write-Host "==> running bootstrap on ECS" -ForegroundColor Cyan
-& ssh @sshArgs $target "tar -xzf $remoteTarball -C $RemoteDir && rm -f $remoteTarball && bash $RemoteDir/deploy/bootstrap_ecs.sh"
+& ssh @sshArgs $target "bash $RemoteDir/deploy/bootstrap_ecs.sh"
 
 Write-Host ""
 Write-Host "Done. Next steps:" -ForegroundColor Green
