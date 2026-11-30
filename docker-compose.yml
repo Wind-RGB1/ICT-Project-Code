@@ -1,0 +1,49 @@
+# 本机开发环境：与云上 RDS / DCS 同构，供工程+算法同学日常开发和造数据用。
+# 云上 RDS 才是"唯一真库"，演示/答辩读云上数据。
+#
+#   docker compose up -d
+#   （首次启动会自动执行 db/init.sql；改完 SQL 要重来请 docker compose down -v）
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: elder-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: elder_care
+      MYSQL_USER: elder
+      MYSQL_PASSWORD: elder123
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-proot123"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    container_name: elder-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  mysql-data:
+  redis-data:
