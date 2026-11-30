@@ -80,6 +80,41 @@ python scripts\api_smoke.py --base-url http://127.0.0.1:8000
 覆盖健康检查、三级分级、去重、接单/到场/关闭、误报回流、脱敏日报、授权开关、响应时效、基线重建、异常码（404/409）。
 **全过 = 演示链路完好**（实测 28 项全通过），D10 联调和 D12 换机复现都跑它。
 
+## Docker Desktop 起不来？（本机 2026-11-30 实测结论）
+
+现象：`docker --version` 正常，但 `docker ps` / `docker compose up` 报
+
+```
+failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine
+```
+
+**根因（Docker 自己的日志，不是猜的）**：WSL2 没装/没启用，Linux 引擎起不来后自己退出了。
+
+```
+com.docker.backend.exe.log:
+engine linux/wsl failed to start: checking preconditions: checking WSL version:
+executing wsl --version ... CommandTimedOut (exit status 1)
+```
+
+**一次性修复（3 步，需要管理员权限 + 重启）**：
+
+1. 右键 `scripts\enable_wsl_and_docker.cmd` → **以管理员身份运行**
+2. **重启电脑**（功能要重启才生效，这步跳过必然失败）
+3. 重启后打开 Docker Desktop，等左下角引擎变绿，`docker run hello-world` 验证
+
+还不行就在管理员 PowerShell 里补一句 `wsl --update`。
+
+**修不好也不用纠结**：本仓库有免 Docker 的本地方案（上一节），而且比赛真正用的是**云上 RDS/DCS**，不是本机 Docker。别为这个熬夜。
+
+### 两套本地方案二选一（会抢端口）
+
+| 方案 | MySQL | Redis | 启动方式 |
+|---|---|---|---|
+| 免安装（已在用） | 3307 | 6379 | `.\scripts\local_env.ps1 start` |
+| Docker | 3306 | 6379 | `docker compose up -d` |
+
+**切换前先停掉另一套**（两套都要占 6379）：`.\scripts\local_env.ps1 stop`。
+
 ## 已实现的接口
 
 | 方法 | 路径 | 说明 |
