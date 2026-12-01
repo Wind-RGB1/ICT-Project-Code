@@ -87,11 +87,16 @@ mysql -h <RDS内网地址> -u elder -p elder_care < db/init.sql
 **B. 浏览器 DAS（推荐，零安装、还能截图进部署文档）**
 
 1. 控制台搜索 **"数据管理服务 DAS"** → 新增数据库连接 → 选 RDS 实例 → 输入账号密码。
+   - **用户名填 `root`**：华为云 RDS 购买时让你设的那个"管理员密码"，就是 **root** 账号的密码。
+   - 忘了密码：实例列表 →【更多】→【重置密码】重置 root 密码即可。
+   - 不放心自己的账号名：实例 →【账号管理】页会列出所有账号（默认 `root`，自建的 `elder` 也在里面）。
+   - "数据库"那一栏可留空，登录后在 SQL 窗口里 `USE elder_care;` 或直接执行 `init.sql`（里面有 `CREATE DATABASE`）。
 2. 打开 SQL 窗口，把 `db/init.sql` 全文粘进去，执行。
 3. 刷新看到 5 张表和 3 条 `elderly` 数据 = 建表成功。
 4. 顺手截一张 DAS 里 `select * from elderly;` 的图 → D11 做 PPT/部署文档直接用，也能证明"数据是真的"。
 
 > 如果 RDS 控制台也提供"登录/登录数据库"的入口，效果等同 DAS，二选一即可。
+> 其实这一步也可以完全不手动：把密码填进 ECS 的 `/etc/elder-care.env` 后跑 `deploy/init_db.sh`，脚本会建库建表。
 
 ---
 
