@@ -1,0 +1,7 @@
+elderly_id,area,static_seconds,label
+1001,living_room,720,fall
+1002,bedroom,3600,static
+1001,living_room,0,activity
+1003,bathroom,900,fall
+1002,kitchen,2400,static
+1001,bedroom,120,activity
