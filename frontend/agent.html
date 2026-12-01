@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>网格员工作台 · 智慧养老守护云</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">智慧养老守护云 <small>网格员工作台</small></div>
+  <nav>
+    <a href="/">首页</a>
+    <a href="/agent.html">网格员工作台</a>
+    <a href="/family.html">家属端</a>
+    <a href="/dashboard.html">社区看板</a>
+    <a href="/docs" target="_blank">接口文档</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="grid c4">
+    <div class="card metric orange"><div class="label">待接单</div><div class="value" id="mPending">-</div></div>
+    <div class="card metric"><div class="label">进行中（已接单/已到场）</div><div class="value" id="mDoing">-</div></div>
+    <div class="card metric green"><div class="label">今日已闭环</div><div class="value" id="mClosed">-</div></div>
+    <div class="card metric"><div class="label">平均接单时长<small>/秒</small></div><div class="value" id="mAccept">-</div></div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="toolbar">
+      <h3 style="margin:0">工单列表</h3>
+      <div style="margin-left:auto;display:flex;gap:10px;flex-wrap:wrap">
+        <select id="fStatus" onchange="loadTickets()">
+          <option value="">全部状态</option>
+          <option value="pending">待接单</option>
+          <option value="accepted">已接单</option>
+          <option value="arrived">已到场</option>
+          <option value="closed">已关闭</option>
+        </select>
+        <select id="fWorker" onchange="loadTickets()">
+          <option value="">全部网格员</option>
+          <option value="网格员-王">网格员-王</option>
+          <option value="网格员-李">网格员-李</option>
+        </select>
+        <button class="btn" onclick="loadTickets();loadStats()">刷新</button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>工单</th><th>老人 / 房间</th><th>事件</th><th>等级</th><th>区域</th>
+            <th>创建时间</th><th>接单</th><th>闭环</th><th>状态</th><th>处置结论</th><th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td colspan="11" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="hint" style="margin-top:10px">
+      处置规则：接单 → 到场确认 → 填写处置说明后关闭。若为误报请选“误报”，数据会回流用于优化阈值。
+    </div>
+  </div>
+</div>
+
+<!-- 关闭工单弹窗 -->
+<div class="mask" id="closeMask">
+  <div class="modal">
+    <h3 id="closeTitle">处置工单</h3>
+    <div class="field">
+      <label>处置结论</label>
+      <select id="closeResult">
+        <option value="handled">属实，已处置</option>
+        <option value="false_alarm">误报（数据回流）</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>处置说明（会记录到工单与家属通知）</label>
+      <textarea id="closeNote" rows="3" placeholder="例：已到场，老人意识清醒，无需送医"></textarea>
+    </div>
+    <div class="foot">
+      <button class="btn" onclick="hideClose()">取消</button>
+      <button class="btn primary" onclick="submitClose()">确认关闭</button>
+    </div>
+  </div>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+let currentTicket = null;
+
+async function loadStats() {
+  try {
+    const all = await API.get("/api/tickets?limit=200");
+    const today = todayStr();
+    const pending = all.filter(t => t.status === "pending").length;
+    const doing = all.filter(t => t.status === "accepted" || t.status === "arrived").length;
+    const closed = all.filter(t => t.status === "closed" && String(t.closed_at || "").startsWith(today)).length;
+    document.getElementById("mPending").textContent = pending;
+    document.getElementById("mDoing").textContent = doing;
+    document.getElementById("mClosed").textContent = closed;
+  } catch (e) { /* ignore */ }
+
+  try {
+    const m = await API.get("/api/metrics/response");
+    const v = m.tickets && m.tickets.avg_accept_seconds;
+    document.getElementById("mAccept").textContent = v === null || v === undefined ? "-" : Math.round(v);
+  } catch (e) { /* ignore */ }
+}
+
+async function loadTickets() {
+  const tbody = document.getElementById("rows");
+  const status = document.getElementById("fStatus").value;
+  const worker = document.getElementById("fWorker").value;
+  const qs = [];
+  if (status) qs.push("status=" + encodeURIComponent(status));
+  if (worker) qs.push("worker=" + encodeURIComponent(worker));
+  qs.push("limit=100");
+  try {
+    const rows = await API.get("/api/tickets?" + qs.join("&"));
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="11" class="empty">当前没有符合条件的工单</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(t => {
+      const actions = [];
+      if (t.status === "pending") {
+        actions.push(`<button class="btn sm primary" onclick="doAccept(${t.id})">接单</button>`);
+      } else if (t.status === "accepted") {
+        actions.push(`<button class="btn sm primary" onclick="doArrive(${t.id})">到场</button>`);
+      } else if (t.status === "arrived") {
+        actions.push(`<button class="btn sm success" onclick="openClose(${t.id})">处置关闭</button>`);
+      }
+      const resultText = t.result === "false_alarm"
+        ? '<span class="badge orange">误报</span>'
+        : (t.result === "handled" ? '<span class="badge green">属实</span>' : "-");
+      return `<tr>
+        <td>#${t.id}</td>
+        <td>${esc(maskName(t.elderly_name))}<div class="hint">${esc(t.elderly_id || "")}</div></td>
+        <td>${esc(typeText(t.event_type))}</td>
+        <td>${levelBadge(t.level)}</td>
+        <td>${esc(areaText(t.area))}</td>
+        <td>${esc(fmtTime(t.created_at))}</td>
+        <td>${t.accepted_at ? esc(fmtTime(t.accepted_at)) : "-"}</td>
+        <td>${t.closed_at ? esc(fmtTime(t.closed_at)) : "-"}</td>
+        <td>${statusBadge(t.status)}</td>
+        <td>${resultText}</td>
+        <td class="actions">${actions.join("") || '<span class="hint">—</span>'}</td>
+      </tr>`;
+    }).join("");
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="11" class="empty err-line">加载失败：${esc(e.message)}</td></tr>`;
+  }
+}
+
+async function doAccept(id) {
+  try {
+    await API.post(`/api/tickets/${id}/accept`, { grid_worker: "网格员-王" });
+    toast(`工单 #${id} 已接单`, "ok");
+    loadTickets(); loadStats();
+  } catch (e) { toast("接单失败：" + e.message, "err"); }
+}
+
+async function doArrive(id) {
+  try {
+    await API.post(`/api/tickets/${id}/arrive`);
+    toast(`工单 #${id} 已确认到场`, "ok");
+    loadTickets(); loadStats();
+  } catch (e) { toast("到场确认失败：" + e.message, "err"); }
+}
+
+function openClose(id) {
+  currentTicket = id;
+  document.getElementById("closeTitle").textContent = `处置工单 #${id}`;
+  document.getElementById("closeNote").value = "";
+  document.getElementById("closeResult").value = "handled";
+  document.getElementById("closeMask").classList.add("show");
+}
+function hideClose() {
+  document.getElementById("closeMask").classList.remove("show");
+  currentTicket = null;
+}
+async function submitClose() {
+  if (!currentTicket) return;
+  const result = document.getElementById("closeResult").value;
+  const note = document.getElementById("closeNote").value.trim();
+  try {
+    const r = await API.post(`/api/tickets/${currentTicket}/close`, {
+      result, note, reporter: "网格员-王",
+    });
+    toast(`工单 #${currentTicket} 已关闭` + (result === "false_alarm" ? "（误报已回流）" : ""), "ok");
+    hideClose();
+    loadTickets(); loadStats();
+  } catch (e) { toast("关闭失败：" + e.message, "err"); }
+}
+
+loadStats();
+loadTickets();
+setInterval(() => { loadTickets(); loadStats(); }, 15000);
+</script>
+</body>
+</html>

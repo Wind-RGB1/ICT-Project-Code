@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>家属端 · 安心日报 · 智慧养老守护云</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">智慧养老守护云 <small>家属端 · 安心日报</small></div>
+  <nav>
+    <a href="/">首页</a>
+    <a href="/agent.html">网格员工作台</a>
+    <a href="/family.html">家属端</a>
+    <a href="/dashboard.html">社区看板</a>
+    <a href="/docs" target="_blank">接口文档</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="card">
+    <div class="toolbar">
+      <h3 style="margin:0">选择老人</h3>
+      <div style="margin-left:auto;display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+        <select id="fElderly" onchange="loadReport()"></select>
+        <input type="date" id="fDate" onchange="loadReport()">
+        <button class="btn" onclick="loadReport()">刷新</button>
+      </div>
+    </div>
+    <div id="consentLine" class="hint">—</div>
+  </div>
+
+  <div class="grid c2" style="margin-top:16px">
+    <div class="card">
+      <h2>今日安心摘要</h2>
+      <div class="sub" id="reportMeta">—</div>
+      <div id="summaryBox" class="hint">加载中…</div>
+    </div>
+
+    <div class="card">
+      <h2>今日数据</h2>
+      <div class="sub">仅在老人已授权时对家属展示</div>
+      <div class="grid c4" style="gap:10px">
+        <div class="metric"><div class="label">活动记录</div><div class="value" id="mTotal">-</div></div>
+        <div class="metric orange"><div class="label">异常提醒</div><div class="value" id="mAlarm">-</div></div>
+        <div class="metric red"><div class="label">紧急事件</div><div class="value" id="mEmerg">-</div></div>
+        <div class="metric green"><div class="label">平均接单<small>/秒</small></div><div class="value" id="mAccept">-</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>事件明细（已脱敏）</h3>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>时间</th><th>类型</th><th>区域</th><th>等级</th></tr>
+        </thead>
+        <tbody id="detailRows">
+          <tr><td colspan="4" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="hint" style="margin-top:10px">
+      说明：本预约仅提供“异常提醒与社区联动”信息，不构成医疗诊断；视频原始画面不上云，仅告警片段经授权可查看。
+    </div>
+  </div>
+
+  <footer>智慧养老守护云 · 家属端 · 数据脱敏展示，授权可撤销</footer>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+async function loadElderly() {
+  const sel = document.getElementById("fElderly");
+  try {
+    const list = await API.get("/api/elderly");
+    sel.innerHTML = list.map(p =>
+      `<option value="${p.id}">${esc(maskName(p.name))} · ${esc(p.room || "")}${p.consent ? "" : "（未授权）"}</option>`
+    ).join("");
+  } catch (e) {
+    sel.innerHTML = `<option value="1001">张** · 3-201</option>`;
+  }
+  document.getElementById("fDate").value = todayStr();
+  loadReport();
+}
+
+async function loadReport() {
+  const eid = document.getElementById("fElderly").value || "1001";
+  const day = document.getElementById("fDate").value || todayStr();
+  const detail = document.getElementById("detailRows");
+  try {
+    const r = await API.get(`/api/elderly/${eid}/daily-report?day=${encodeURIComponent(day)}`);
+
+    document.getElementById("reportMeta").textContent =
+      `${r.display_name} · ${r.room || "-"} · ${r.date}`;
+    document.getElementById("consentLine").innerHTML = r.authorized
+      ? '<span class="badge green">已授权家属查看</span> &nbsp;授权可随时撤销'
+      : '<span class="badge gray">未授权</span> &nbsp;仅提供受控范围内的提醒，不展示明细';
+
+    document.getElementById("summaryBox").innerHTML = r.authorized
+      ? `<div style="font-size:15px;line-height:1.9">${esc(r.summary)}</div>`
+      : `<div class="badge gray">未授权共享</div> <div class="hint" style="margin-top:8px">${esc(r.summary)}</div>`;
+
+    document.getElementById("mTotal").textContent = r.total_events ?? "-";
+    document.getElementById("mAlarm").textContent = r.alarm_count ?? "-";
+    document.getElementById("mEmerg").textContent = r.emergency_count ?? "-";
+    document.getElementById("mAccept").textContent =
+      r.avg_accept_seconds === null || r.avg_accept_seconds === undefined ? "-" : Math.round(r.avg_accept_seconds);
+
+    const rows = r.detail || [];
+    if (!rows.length) {
+      detail.innerHTML = `<tr><td colspan="4" class="empty">${r.authorized ? "今日暂无事件记录" : "未授权，不展示明细"}</td></tr>`;
+    } else {
+      detail.innerHTML = rows.map(x => `<tr>
+        <td>${esc(x.time)}</td>
+        <td>${esc(x.type)}</td>
+        <td>${esc(x.area)}</td>
+        <td>${levelBadge(x.level)}</td>
+      </tr>`).join("");
+    }
+  } catch (e) {
+    document.getElementById("summaryBox").innerHTML = `<span class="err-line">加载失败：${esc(e.message)}</span>`;
+    detail.innerHTML = `<tr><td colspan="4" class="empty err-line">加载失败</td></tr>`;
+  }
+}
+
+loadElderly();
+setInterval(loadReport, 20000);
+</script>
+</body>
+</html>

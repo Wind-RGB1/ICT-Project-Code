@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>社区看板 · 智慧养老守护云</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">智慧养老守护云 <small>社区看板 · 响应时效</small></div>
+  <nav>
+    <a href="/">首页</a>
+    <a href="/agent.html">网格员工作台</a>
+    <a href="/family.html">家属端</a>
+    <a href="/dashboard.html">社区看板</a>
+    <a href="/docs" target="_blank">接口文档</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="grid c4">
+    <div class="card metric"><div class="label">今日工单</div><div class="value" id="mTickets">-</div></div>
+    <div class="card metric orange"><div class="label">待处理</div><div class="value" id="mPending">-</div></div>
+    <div class="card metric green"><div class="label">已闭环</div><div class="value" id="mClosed">-</div></div>
+    <div class="card metric"><div class="label">平均闭环<small>/秒</small></div><div class="value" id="mClose">-</div></div>
+  </div>
+
+  <div class="grid c2" style="margin-top:16px">
+    <div class="card">
+      <h3>今日事件分级分布</h3>
+      <div class="sub">一级=提醒，二级=关注，三级=紧急</div>
+      <div id="chartLevel" style="height:280px"></div>
+    </div>
+    <div class="card">
+      <h3>工单状态分布</h3>
+      <div class="sub">反映社区处置压力与闭环情况</div>
+      <div id="chartStatus" style="height:280px"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <div class="toolbar">
+      <h3 style="margin:0">最近事件</h3>
+      <div style="margin-left:auto;display:flex;gap:10px;align-items:center">
+        <span class="hint" id="updatedAt"></span>
+        <button class="btn" onclick="refreshAll()">刷新</button>
+      </div>
+    </div>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr><th>时间</th><th>老人</th><th>事件</th><th>区域</th><th>置信度</th><th>等级</th></tr>
+        </thead>
+        <tbody id="rows">
+          <tr><td colspan="6" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <footer>智慧养老守护云 · 社区看板 · 数据来源：RDS for MySQL（事件/工单/基线）</footer>
+</div>
+
+<script src="/assets/api.js"></script>
+<script src="/assets/echarts.min.js"></script>
+<script>
+let chartLevel = null, chartStatus = null;
+
+function initCharts() {
+  if (typeof echarts === "undefined") return;
+  chartLevel = echarts.init(document.getElementById("chartLevel"));
+  chartStatus = echarts.init(document.getElementById("chartStatus"));
+  window.addEventListener("resize", () => { chartLevel && chartLevel.resize(); chartStatus && chartStatus.resize(); });
+}
+
+async function loadMetrics() {
+  try {
+    const m = await API.get("/api/metrics/response");
+    const t = m.tickets || {};
+    document.getElementById("mTickets").textContent = t.total ?? 0;
+    document.getElementById("mPending").textContent = t.pending ?? 0;
+    document.getElementById("mClosed").textContent = t.closed ?? 0;
+    document.getElementById("mClose").textContent =
+      t.avg_close_seconds === null || t.avg_close_seconds === undefined ? "-" : Math.round(t.avg_close_seconds);
+
+    const ev = m.events_by_level || {};
+    const levelData = [
+      { value: ev[1] || 0, name: "一级·提醒" },
+      { value: ev[2] || 0, name: "二级·关注" },
+      { value: ev[3] || 0, name: "三级·紧急" },
+    ];
+    if (chartLevel) {
+      chartLevel.setOption({
+        tooltip: { trigger: "item" },
+        legend: { bottom: 0 },
+        color: ["#f59e0b", "#f97316", "#e5484d"],
+        series: [{
+          type: "pie", radius: ["45%", "70%"], center: ["50%", "46%"],
+          label: { formatter: "{b}\n{c} 次" },
+          data: levelData,
+        }],
+      });
+    }
+  } catch (e) { toast("指标加载失败：" + e.message, "err"); }
+
+  try {
+    const all = await API.get("/api/tickets?limit=200");
+    const counts = { pending: 0, accepted: 0, arrived: 0, closed: 0 };
+    all.forEach(x => { if (counts[x.status] !== undefined) counts[x.status]++; });
+    if (chartStatus) {
+      chartStatus.setOption({
+        tooltip: { trigger: "item" },
+        legend: { bottom: 0 },
+        color: ["#f59e0b", "#3b82f6", "#6366f1", "#17a673"],
+        series: [{
+          type: "pie", radius: ["45%", "70%"], center: ["50%", "46%"],
+          label: { formatter: "{b}\n{c} 单" },
+          data: [
+            { value: counts.pending, name: "待接单" },
+            { value: counts.accepted, name: "已接单" },
+            { value: counts.arrived, name: "已到场" },
+            { value: counts.closed, name: "已关闭" },
+          ],
+        }],
+      });
+    }
+  } catch (e) { /* ignore */ }
+}
+
+async function loadEvents() {
+  const tbody = document.getElementById("rows");
+  try {
+    const rows = await API.get("/api/events?limit=10");
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="6" class="empty">今日暂无事件</td></tr>';
+      return;
+    }
+    tbody.innerHTML = rows.map(e => `<tr>
+      <td>${esc(fmtTime(e.occurred_at))}</td>
+      <td>${esc(maskName(e.elderly_name))}</td>
+      <td>${esc(typeText(e.event_type))}</td>
+      <td>${esc(areaText(e.area))}</td>
+      <td>${e.confidence === null || e.confidence === undefined ? "-" : Number(e.confidence).toFixed(3)}</td>
+      <td>${levelBadge(e.level)}</td>
+    </tr>`).join("");
+  } catch (e) {
+    tbody.innerHTML = `<tr><td colspan="6" class="empty err-line">加载失败：${esc(e.message)}</td></tr>`;
+  }
+}
+
+function refreshAll() {
+  loadMetrics();
+  loadEvents();
+  document.getElementById("updatedAt").textContent = "更新于 " + new Date().toLocaleTimeString("zh-CN");
+}
+
+initCharts();
+refreshAll();
+setInterval(refreshAll, 15000);
+</script>
+</body>
+</html>

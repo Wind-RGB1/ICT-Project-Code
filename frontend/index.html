@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智慧养老守护云 · 首页</title>
+<link rel="stylesheet" href="/assets/app.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="logo">智慧养老守护云 <small>社区异常行为守护平台</small></div>
+  <nav>
+    <a href="/">首页</a>
+    <a href="/agent.html">网格员工作台</a>
+    <a href="/family.html">家属端</a>
+    <a href="/dashboard.html">社区看板</a>
+    <a href="/docs" target="_blank">接口文档</a>
+  </nav>
+</header>
+
+<div class="wrap">
+  <div class="grid c2" style="align-items:stretch">
+    <div class="card">
+      <h2>系统运行状态</h2>
+      <div class="sub">实时检测应用、数据库与缓存的连通性</div>
+      <div id="statusBox" class="hint">检测中…</div>
+      <div class="toolbar" style="margin:14px 0 0">
+        <button class="btn" onclick="loadStatus()">重新检测</button>
+        <button class="btn primary" onclick="resetDemo()">重置演示数据</button>
+        <a class="btn ghost" href="/docs" target="_blank">打开接口文档</a>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>今日概览</h2>
+      <div class="sub">数据来自云端 RDS / Redis 的实时统计</div>
+      <div class="grid c4" style="gap:10px">
+        <div class="metric"><div class="label">今日事件</div><div class="value" id="mEvents">-</div></div>
+        <div class="metric red"><div class="label">紧急告警</div><div class="value" id="mLv3">-</div></div>
+        <div class="metric orange"><div class="label">待处理工单</div><div class="value" id="mPending">-</div></div>
+        <div class="metric green"><div class="label">平均接单</div><div class="value" id="mAccept">-</div></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="grid c3" style="margin-top:16px">
+    <a class="entry" href="/agent.html">
+      <div class="card">
+        <h3>网格员工作台</h3>
+        <div class="sub">待办工单列表 · 接单 / 到场 / 处置关闭 · 误报标记 · 响应时效</div>
+        <div class="arrow">进入工作台 →</div>
+      </div>
+    </a>
+    <a class="entry" href="/family.html">
+      <div class="card">
+        <h3>家属端 · 安心日报</h3>
+        <div class="sub">老人今日活动摘要 · 异常事件脱敏通知 · 授权状态</div>
+        <div class="arrow">查看安心日报 →</div>
+      </div>
+    </a>
+    <a class="entry" href="/dashboard.html">
+      <div class="card">
+        <h3>社区看板</h3>
+        <div class="sub">告警分级分布 · 响应时效 · 高风险老人与异常时段</div>
+        <div class="arrow">查看社区看板 →</div>
+      </div>
+    </a>
+  </div>
+
+  <div class="card" style="margin-top:16px">
+    <h3>演示流程（3 分钟）</h3>
+    <div class="sub">建议顺序：重置数据 → 触发跌倒事件 → 工作台处置 → 家属端日报 → 社区看板</div>
+    <div class="toolbar">
+      <button class="btn primary" onclick="simulateFall()">模拟一条“客厅跌倒”事件</button>
+      <a class="btn" href="/agent.html">去工作台处理</a>
+      <a class="btn ghost" href="/simulator/simulate.py" onclick="return false" title="模拟器脚本在仓库 simulator/ 目录">命令行模拟器</a>
+    </div>
+    <div id="simResult" class="hint"></div>
+  </div>
+
+  <footer>智慧养老守护云 · 华为云 ECS + RDS + DCS 部署 · 异常提醒与社区联动，不提供医疗诊断</footer>
+</div>
+
+<script src="/assets/api.js"></script>
+<script>
+async function loadStatus() {
+  const box = document.getElementById("statusBox");
+  try {
+    const h = await API.get("/healthz");
+    const okAll = h.status === "ok";
+    box.innerHTML =
+      `<span class="status-dot ${okAll ? "ok" : "bad"}"></span>` +
+      `<b>${okAll ? "运行正常" : "部分依赖不可用"}</b>` +
+      ` &nbsp;|&nbsp; 应用 <b class="ok-line">正常</b>` +
+      ` &nbsp;|&nbsp; MySQL ${h.mysql ? '<b class="ok-line">已连接</b>' : '<b class="err-line">未连接</b>'}` +
+      ` &nbsp;|&nbsp; Redis ${h.redis ? '<b class="ok-line">已连接</b>' : '<b class="err-line">未连接</b>'}` +
+      `<div class="hint" style="margin-top:8px">服务端时间：${esc(h.now || "-")}</div>`;
+  } catch (e) {
+    box.innerHTML = `<span class="status-dot bad"></span><b class="err-line">无法连接后端</b>：${esc(e.message)}`;
+  }
+}
+
+async function loadMetrics() {
+  try {
+    const m = await API.get("/api/metrics/response");
+    const ev = m.events_by_level || {};
+    document.getElementById("mEvents").textContent = (ev[0] || 0) + (ev[1] || 0) + (ev[2] || 0) + (ev[3] || 0);
+    document.getElementById("mLv3").textContent = ev[3] || 0;
+    document.getElementById("mPending").textContent = (m.tickets && m.tickets.pending) || 0;
+    document.getElementById("mAccept").textContent = m.tickets && m.tickets.avg_accept_seconds !== null
+      ? Math.round(m.tickets.avg_accept_seconds) : "-";
+  } catch (e) { /* 未登录/未初始化时忽略 */ }
+}
+
+async function resetDemo() {
+  if (!confirm("确定要清空演示数据吗？（事件 / 工单 / 反馈会删除，老人档案与基线保留）")) return;
+  try {
+    await API.post("/api/demo/reset");
+    toast("演示数据已重置", "ok");
+    loadMetrics();
+  } catch (e) { toast("重置失败：" + e.message, "err"); }
+}
+
+async function simulateFall() {
+  const out = document.getElementById("simResult");
+  out.textContent = "上报中…";
+  try {
+    const now = new Date().toISOString();
+    const r = await API.post("/api/events", {
+      elderly_id: 1001,
+      event_type: "fall_detected",
+      confidence: 0.87,
+      area: "living_room",
+      static_seconds: 720,
+      ts: now,
+    });
+    out.innerHTML = `上报成功：<b>${esc(r.reason || "")}</b> &nbsp;|&nbsp; 告警等级 ${levelBadge(r.level)}` +
+      (r.ticket_id ? ` &nbsp;|&nbsp; 已自动建单 #${r.ticket_id}` : "") +
+      (r.deduplicated ? ` &nbsp;|&nbsp; <span class="badge orange">5 分钟内重复，已去重</span>` : "");
+    loadMetrics();
+  } catch (e) {
+    out.innerHTML = `<span class="err-line">上报失败：${esc(e.message)}</span>`;
+  }
+}
+
+loadStatus();
+loadMetrics();
+</script>
+</body>
+</html>
