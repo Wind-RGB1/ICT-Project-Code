@@ -30,8 +30,11 @@ from redis.backoff import NoBackoff
 from redis.retry import Retry
 
 # --------------------------------------------------------------------------- 配置
+MYSQL_HOST = os.getenv("MYSQL_HOST", "127.0.0.1")
+REDIS_HOST = os.getenv("REDIS_HOST", "127.0.0.1")
+
 DB_CONF: dict[str, Any] = dict(
-    host=os.getenv("MYSQL_HOST", "127.0.0.1"),
+    host=MYSQL_HOST,
     port=int(os.getenv("MYSQL_PORT", "3306")),
     user=os.getenv("MYSQL_USER", "elder"),
     password=os.getenv("MYSQL_PASSWORD", "elder123"),
@@ -47,7 +50,7 @@ DB_CONF: dict[str, Any] = dict(
 # ⚠ 必须显式关掉重试并设连接超时：
 #   redis-py 默认会重试约 27 秒才抛错，DCS 白名单配错时整个 API 会"假死"。
 REDIS_CLIENT = redis.Redis(
-    host=os.getenv("REDIS_HOST", "127.0.0.1"),
+    host=REDIS_HOST,
     port=int(os.getenv("REDIS_PORT", "6379")),
     password=os.getenv("REDIS_PASSWORD") or None,
     db=int(os.getenv("REDIS_DB", "0")),
@@ -601,6 +604,12 @@ def baseline_rebuild(day: str | None = None):
 
 
 # --------------------------------------------------------------------------- 运维
+def _is_placeholder(value: Any) -> bool:
+    """环境变量还是 <RDS内网地址> 这种模板占位符。直接连会把中文当主机名，
+    报 'latin-1 codec can't encode'，新手完全看不懂，所以这里先拦一下。"""
+    return isinstance(value, str) and value.startswith("<") and value.endswith(">")
+
+
 @app.get("/healthz")
 def healthz():
     out: dict[str, Any] = {
@@ -609,16 +618,22 @@ def healthz():
         "redis": False,
         "now": datetime.now().isoformat(timespec="seconds"),
     }
-    try:
-        with tx() as conn, conn.cursor() as cur:
-            cur.execute("SELECT 1 AS x")
-            out["mysql"] = cur.fetchone()["x"] == 1
-    except Exception as exc:  # noqa: BLE001 - 健康检查要吞异常并报告
-        out["mysql_error"] = str(exc)[:200]
-    try:
-        out["redis"] = bool(REDIS_CLIENT.ping())
-    except Exception as exc:  # noqa: BLE001
-        out["redis_error"] = str(exc)[:200]
+    if _is_placeholder(MYSQL_HOST):
+        out["mysql_error"] = "MYSQL_HOST 未配置（还是占位符）：编辑 /etc/elder-care.env 填入 RDS 内网地址"
+    else:
+        try:
+            with tx() as conn, conn.cursor() as cur:
+                cur.execute("SELECT 1 AS x")
+                out["mysql"] = cur.fetchone()["x"] == 1
+        except Exception as exc:  # noqa: BLE001 - 健康检查要吞异常并报告
+            out["mysql_error"] = str(exc)[:200]
+    if _is_placeholder(REDIS_HOST):
+        out["redis_error"] = "REDIS_HOST 未配置（还是占位符）：编辑 /etc/elder-care.env 填入 DCS 内网地址"
+    else:
+        try:
+            out["redis"] = bool(REDIS_CLIENT.ping())
+        except Exception as exc:  # noqa: BLE001
+            out["redis_error"] = str(exc)[:200]
     out["status"] = "ok" if out["mysql"] and out["redis"] else "degraded"
     return out
 
