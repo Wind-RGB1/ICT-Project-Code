@@ -178,6 +178,7 @@ python scripts/check_conn.py --tcp-only      # 只测网络，不装依赖也能
 
 ## 说明
 
-- 骨架未在本机联调（当前环境没装 MySQL/Redis/FastAPI 依赖），**第一次跑通请按上面的预期输出逐条核对**，有报错把 `healthz` 返回贴出来最省事。
+- **已在华为云 ECS + RDS + DCS 上实际部署跑通**（见 `00_工程执行清单.md` 第 13/14 节的实测记录）：`api_smoke.py` 28/28 全通过。
+- ⚠ **不要依赖国外 CDN**：FastAPI 默认的 `/docs` 从 `cdn.jsdelivr.net` 加载 Swagger UI，国内网络下连接失败 → 页面一片白。本仓库已把 `swagger-ui-bundle.js` / `swagger-ui.css` 自托管在 `backend/static/swagger/`，`/docs` 只引用本地资源。**以后做前端页面同样规矩：Vue/ECharts/字体全用 npm 装到本地或走国内镜像，别写 `<script src="https://unpkg.com/...">`。**
 - 这是演示级实现：没有登录鉴权、没有分页、没有并发保护。评委不看这些，别在上面花时间。
 - 演示前必做：`curl -X POST http://<公网IP>/api/demo/reset`，保证每次开演数据一致。

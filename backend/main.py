@@ -24,6 +24,8 @@ import pymysql
 import redis
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 from pymysql.cursors import DictCursor
 from redis.backoff import NoBackoff
@@ -98,13 +100,48 @@ TYPE_CN = {
     "activity": "正常活动",
 }
 
-app = FastAPI(title="智慧养老守护云 API", version="0.1.0")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+STATIC_DIR = os.path.join(BASE_DIR, "static")
+SWAGGER_DIR = os.path.join(STATIC_DIR, "swagger")
+
+app = FastAPI(
+    title="智慧养老守护云 API",
+    version="0.1.0",
+    # 自己接管 /docs：FastAPI 默认从 cdn.jsdelivr.net 加载 Swagger UI 的 JS/CSS，
+    # 国内网络下 jsdelivr 常常连不上 → 页面只有标题、正文一片白。改为本地自托管。
+    docs_url=None,
+    redoc_url=None,
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],  # 演示期放开；正式版收敛到前端域名
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+if os.path.isdir(STATIC_DIR):
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+
+def _docs_asset(name: str, cdn: str) -> str:
+    """优先用本地自托管的前端资源；本地没有才退回 CDN。"""
+    return f"/static/swagger/{name}" if os.path.exists(os.path.join(SWAGGER_DIR, name)) else cdn
+
+
+@app.get("/docs", include_in_schema=False)
+def swagger_docs():
+    return get_swagger_ui_html(
+        openapi_url=app.openapi_url,
+        title=f"{app.title} - Swagger UI",
+        swagger_js_url=_docs_asset(
+            "swagger-ui-bundle.js",
+            "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js",
+        ),
+        swagger_css_url=_docs_asset(
+            "swagger-ui.css",
+            "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css",
+        ),
+    )
 
 
 # --------------------------------------------------------------------------- 工具
