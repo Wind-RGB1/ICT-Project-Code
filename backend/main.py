@@ -45,6 +45,9 @@ DB_CONF: dict[str, Any] = dict(
     connect_timeout=5,
     read_timeout=10,   # 防止 RDS 网络抖动时请求无限挂住
     write_timeout=10,
+    # 每条连接进来先钉死时区：RDS 参数组默认可能是 UTC/SYSTEM，
+    # 不设的话 NOW() 与日报按天统计会跨天错时。
+    init_command="SET time_zone = '+08:00'",
 )
 
 # ⚠ 必须显式关掉重试并设连接超时：
@@ -605,9 +608,15 @@ def baseline_rebuild(day: str | None = None):
 
 # --------------------------------------------------------------------------- 运维
 def _is_placeholder(value: Any) -> bool:
-    """环境变量还是 <RDS内网地址> 这种模板占位符。直接连会把中文当主机名，
-    报 'latin-1 codec can't encode'，新手完全看不懂，所以这里先拦一下。"""
-    return isinstance(value, str) and value.startswith("<") and value.endswith(">")
+    """环境变量还是占位符（<RDS内网地址> / CHANGE_ME_xxx）。
+
+    直接拿占位符去连会把中文当主机名，报 'latin-1 codec can't encode'，
+    新手完全看不懂，所以这里先拦一下给可读提示。
+    """
+    if not isinstance(value, str):
+        return False
+    v = value.strip()
+    return (v.startswith("<") and v.endswith(">")) or v.startswith(("CHANGE_ME", "REPLACE_ME"))
 
 
 @app.get("/healthz")
@@ -640,15 +649,17 @@ def healthz():
 
 @app.post("/api/demo/reset")
 def demo_reset():
-    """演示前一键复位：清空事件/工单/反馈和 Redis 待办，保留老人档案与基线。"""
+    """演示前一键复位：清空事件/工单/反馈和 Redis 待办，保留老人档案与基线。
+
+    注意：这里只 DELETE 不 ALTER TABLE。业务账号只有 DML 权限（没 DDL），
+    用 ALTER 重置自增会被 MySQL 拒绝（1142 ALTER command denied），演示前一崩就难看。
+    自增 ID 不重置完全不影响演示。
+    """
     if not DEMO_MODE:
         raise HTTPException(status_code=403, detail="DEMO_MODE 未开启，禁止重置")
     with tx() as conn, conn.cursor() as cur:
-        cur.execute("SET FOREIGN_KEY_CHECKS=0")
         for table in ("event", "ticket", "feedback"):
             cur.execute(f"DELETE FROM {table}")
-            cur.execute(f"ALTER TABLE {table} AUTO_INCREMENT=1")
-        cur.execute("SET FOREIGN_KEY_CHECKS=1")
     try:
         for key in REDIS_CLIENT.scan_iter("dedup:*"):
             REDIS_CLIENT.delete(key)
