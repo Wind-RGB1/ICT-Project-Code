@@ -22,11 +22,12 @@ from typing import Any
 
 import pymysql
 import redis
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Path, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.docs import get_swagger_ui_html
+from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from pymysql.cursors import DictCursor
 from redis.backoff import NoBackoff
 from redis.retry import Retry
@@ -107,6 +108,21 @@ SWAGGER_DIR = os.path.join(STATIC_DIR, "swagger")
 app = FastAPI(
     title="智慧养老守护云 API",
     version="0.1.0",
+    description=(
+        "面向社区养老的**异常行为守护**接口服务。\n\n"
+        "**主链路**：设备事件上报 → 个人基线比对 → 三级告警分级 → 5 分钟去重 → 自动生成工单 → "
+        "网格员接单/到场/处置 → 误报回流 → 家属端脱敏日报 → 社区响应时效看板。\n\n"
+        "**演示三步**：① `POST /api/demo/reset` 复位数据；② `POST /api/events` 上报跌倒事件；"
+        "③ 依次调用工单接单/到场/关闭，再看家属端日报与看板统计。\n\n"
+        "数据存储：RDS for MySQL 5 张表 + DCS Redis（去重窗口 / 待办队列）。"
+    ),
+    openapi_tags=[
+        {"name": "事件", "description": "设备/模拟器事件上报、IoTDA 接入、事件查询"},
+        {"name": "工单", "description": "网格员工单闭环：接单 → 到场 → 处置关闭 / 误报标记"},
+        {"name": "家属端", "description": "老人档案与家属端脱敏日报"},
+        {"name": "社区看板", "description": "响应时效、事件分级统计、行为基线"},
+        {"name": "运维", "description": "健康检查与演示数据复位"},
+    ],
     # 自己接管 /docs：FastAPI 默认从 cdn.jsdelivr.net 加载 Swagger UI 的 JS/CSS，
     # 国内网络下 jsdelivr 常常连不上 → 页面只有标题、正文一片白。改为本地自托管。
     docs_url=None,
@@ -130,9 +146,9 @@ def _docs_asset(name: str, cdn: str) -> str:
 
 @app.get("/docs", include_in_schema=False)
 def swagger_docs():
-    return get_swagger_ui_html(
+    response = get_swagger_ui_html(
         openapi_url=app.openapi_url,
-        title=f"{app.title} - Swagger UI",
+        title=f"{app.title} - 接口文档",
         swagger_js_url=_docs_asset(
             "swagger-ui-bundle.js",
             "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui-bundle.js",
@@ -141,7 +157,19 @@ def swagger_docs():
             "swagger-ui.css",
             "https://cdn.jsdelivr.net/npm/swagger-ui-dist@5/swagger-ui.css",
         ),
+        swagger_ui_parameters={
+            "docExpansion": "list",        # 默认展开到接口列表，不展开每个接口的详情
+            "displayRequestDuration": True,  # 显示请求耗时
+            "filter": True,                # 顶部搜索框
+            "defaultModelsExpandDepth": 1,   # 数据模型默认收起
+            "tryItOutEnabled": False,      # 不默认进入调试态
+        },
     )
+    html = response.body.decode("utf-8")
+    # 注入界面汉化脚本（自托管，不依赖 CDN）
+    if os.path.exists(os.path.join(SWAGGER_DIR, "zh-cn.js")):
+        html = html.replace("</body>", '<script src="/static/swagger/zh-cn.js"></script></body>')
+    return HTMLResponse(html)
 
 
 # --------------------------------------------------------------------------- 工具
@@ -199,29 +227,76 @@ def dedup_hit(key: str, ttl: int) -> bool:
 
 # --------------------------------------------------------------------------- 模型
 class EventIn(BaseModel):
-    elderly_id: int
-    event_type: str
-    confidence: float = 0.0
-    area: str = "unknown"
-    static_seconds: int = 0
-    ts: str | None = None
+    """设备 / 模拟器上报的事件报文（一次一条）。"""
+
+    model_config = {
+        "title": "事件上报请求",
+        "json_schema_extra": {
+            "examples": [
+                {
+                    "elderly_id": 1001,
+                    "event_type": "fall_detected",
+                    "confidence": 0.87,
+                    "area": "living_room",
+                    "static_seconds": 720,
+                    "ts": "2026-12-01T10:23:00+08:00",
+                }
+            ]
+        },
+    }
+
+    elderly_id: int = Field(..., description="老人档案 ID（对应 elderly.id）", examples=[1001])
+    event_type: str = Field(
+        ...,
+        description="事件类型：fall_detected=疑似跌倒 / static_too_long=长时间静止 / no_motion=无活动 / night_wander=夜间离床 / activity=正常活动",
+        examples=["fall_detected"],
+    )
+    confidence: float = Field(0.0, description="算法置信度 0—1（跌倒类事件必填）", examples=[0.87])
+    area: str = Field(
+        "unknown",
+        description="发生区域：living_room=客厅 / bedroom=卧室 / bathroom=卫生间 / kitchen=厨房",
+        examples=["living_room"],
+    )
+    static_seconds: int = Field(0, description="静止时长（秒），用于告警分级与基线偏离判定", examples=[720])
+    ts: str | None = Field(
+        None,
+        description="事件发生时间（ISO8601，可带时区）；不传则使用服务端时间",
+        examples=["2026-12-01T10:23:00+08:00"],
+    )
 
 
 class TicketActionIn(BaseModel):
-    grid_worker: str = ""
+    """接单请求体。"""
+
+    model_config = {"title": "接单请求"}
+    grid_worker: str = Field("", description="接单网格员姓名；不填则保留系统默认分配的网格员", examples=["网格员-王"])
 
 
 class TicketCloseIn(BaseModel):
-    result: str = "handled"  # handled | false_alarm
-    note: str = ""
-    reporter: str = "网格员"
+    """处置关闭请求体。"""
+
+    model_config = {
+        "title": "处置关闭请求",
+        "json_schema_extra": {"examples": [{"result": "handled", "note": "已到场，老人意识清醒", "reporter": "网格员-王"}]},
+    }
+
+    result: str = Field(
+        "handled",
+        description="处置结论：handled=属实已处置 / false_alarm=误报（会写入误报反馈表）",
+        examples=["handled"],
+    )
+    note: str = Field("", description="处置说明 / 家属沟通备注", examples=["已到场，老人意识清醒"])
+    reporter: str = Field("网格员", description="处置人", examples=["网格员-王"])
 
 
 class FeedbackIn(BaseModel):
-    event_id: int
-    is_false_alarm: bool = True
-    note: str = ""
-    reporter: str = "网格员"
+    """误报反馈上报请求体（独立于工单的反馈入口）。"""
+
+    model_config = {"title": "误报反馈请求"}
+    event_id: int = Field(..., description="被反馈的事件 ID", examples=[1])
+    is_false_alarm: bool = Field(True, description="是否误报：true=误报 / false=属实", examples=[True])
+    note: str = Field("", description="反馈说明", examples=["人工复核：误报"])
+    reporter: str = Field("网格员", description="反馈人", examples=["网格员-王"])
 
 
 # --------------------------------------------------------------------------- 分级
@@ -262,7 +337,13 @@ def load_baseline(cur, elderly_id: int, day: date) -> dict | None:
 
 
 # --------------------------------------------------------------------------- 事件上报
-@app.post("/api/events")
+@app.post(
+    "/api/events",
+    tags=["事件"],
+    summary="上报事件（核心入口）",
+    description="设备或模拟器上报一条事件。服务端自动完成：写事件表 → 个人基线比对 → 三级告警分级 → 5 分钟去重 → level≥2 自动生成工单 → 写 Redis 待办队列。",
+    response_description="分级结果：event_id、level（0—3）、分级理由、ticket_id（无需建单时为 null）、是否被去重",
+)
 def post_event(ev: EventIn):
     payload = ev.model_dump()
     occurred_at = parse_ts(payload.pop("ts", None))
@@ -323,7 +404,13 @@ def post_event(ev: EventIn):
     }
 
 
-@app.post("/api/iotda")
+@app.post(
+    "/api/iotda",
+    tags=["事件"],
+    summary="IoTDA 事件接入（FunctionGraph 转发入口）",
+    description="接收华为云 IoTDA 数据转发过来的原始报文，自动映射为内部事件格式后走与 /api/events 相同的分级处理。FunctionGraph 只需转发，不含业务逻辑。",
+    response_description="同 /api/events",
+)
 def post_from_iotda(body: dict):
     """IoTDA 数据转发报文 → 内部事件。
 
@@ -362,8 +449,11 @@ def post_from_iotda(body: dict):
 
 
 # --------------------------------------------------------------------------- 查询
-@app.get("/api/events")
-def list_events(limit: int = 50, elderly_id: int | None = None):
+@app.get("/api/events", tags=["事件"], summary="查询事件列表（按时间倒序）")
+def list_events(
+    limit: int = Query(50, description="返回条数上限（1—200）", ge=1, le=200),
+    elderly_id: int | None = Query(None, description="按老人 ID 过滤；不传则返回全部"),
+):
     sql = "SELECT e.*, el.name AS elderly_name FROM event e LEFT JOIN elderly el ON el.id=e.elderly_id"
     args: list[Any] = []
     if elderly_id is not None:
@@ -386,8 +476,15 @@ def list_events(limit: int = 50, elderly_id: int | None = None):
     return rows
 
 
-@app.get("/api/tickets")
-def list_tickets(status: str | None = None, worker: str | None = None, limit: int = 50):
+@app.get("/api/tickets", tags=["工单"], summary="查询工单列表（按创建时间倒序）")
+def list_tickets(
+    status: str | None = Query(
+        None,
+        description="按状态过滤：pending=待接单 / accepted=已接单 / arrived=已到场 / closed=已关闭",
+    ),
+    worker: str | None = Query(None, description="按网格员过滤"),
+    limit: int = Query(50, description="返回条数上限（1—200）", ge=1, le=200),
+):
     sql = """SELECT t.*, e.elderly_id, e.event_type, e.level, e.area, e.confidence, e.static_seconds,
                     e.occurred_at, el.name AS elderly_name
              FROM ticket t
@@ -414,7 +511,7 @@ def list_tickets(status: str | None = None, worker: str | None = None, limit: in
     return rows
 
 
-@app.get("/api/elderly")
+@app.get("/api/elderly", tags=["家属端"], summary="查询老人档案（含家属授权开关）")
 def list_elderly():
     with tx() as conn, conn.cursor() as cur:
         cur.execute("SELECT * FROM elderly ORDER BY id")
@@ -422,8 +519,13 @@ def list_elderly():
 
 
 # --------------------------------------------------------------------------- 工单闭环
-@app.post("/api/tickets/{ticket_id}/accept")
-def accept_ticket(ticket_id: int, body: TicketActionIn):
+@app.post(
+    "/api/tickets/{ticket_id}/accept",
+    tags=["工单"],
+    summary="工单接单",
+    description="网格员接单，记录接单时间（用于统计响应时效）。仅 pending 状态可接单。",
+)
+def accept_ticket(body: TicketActionIn, ticket_id: int = Path(..., description="工单 ID")):
     with tx() as conn, conn.cursor() as cur:
         cur.execute(
             "UPDATE ticket SET status='accepted', accepted_at=NOW(), grid_worker=COALESCE(NULLIF(%s,''), grid_worker) "
@@ -436,8 +538,13 @@ def accept_ticket(ticket_id: int, body: TicketActionIn):
         return cur.fetchone()
 
 
-@app.post("/api/tickets/{ticket_id}/arrive")
-def arrive_ticket(ticket_id: int):
+@app.post(
+    "/api/tickets/{ticket_id}/arrive",
+    tags=["工单"],
+    summary="到场确认",
+    description="网格员到达现场确认，记录到场时间。仅 accepted 状态可调用。",
+)
+def arrive_ticket(ticket_id: int = Path(..., description="工单 ID")):
     with tx() as conn, conn.cursor() as cur:
         cur.execute(
             "UPDATE ticket SET status='arrived', arrived_at=NOW() WHERE id=%s AND status='accepted'",
@@ -449,8 +556,13 @@ def arrive_ticket(ticket_id: int):
         return cur.fetchone()
 
 
-@app.post("/api/tickets/{ticket_id}/close")
-def close_ticket(ticket_id: int, body: TicketCloseIn):
+@app.post(
+    "/api/tickets/{ticket_id}/close",
+    tags=["工单"],
+    summary="处置关闭（属实 / 误报）",
+    description="关闭工单并回填处置说明。result=false_alarm 时自动写入误报反馈表，供后续阈值与基线优化使用。",
+)
+def close_ticket(body: TicketCloseIn, ticket_id: int = Path(..., description="工单 ID")):
     if body.result not in ("handled", "false_alarm"):
         raise HTTPException(status_code=400, detail="result 只能是 handled 或 false_alarm")
     with tx() as conn, conn.cursor() as cur:
@@ -477,7 +589,12 @@ def close_ticket(ticket_id: int, body: TicketCloseIn):
     return out
 
 
-@app.post("/api/feedback")
+@app.post(
+    "/api/feedback",
+    tags=["工单"],
+    summary="误报反馈上报（独立入口）",
+    description="不经过工单闭环、直接对某条事件标记误报/属实，用于人工复核回流。",
+)
 def create_feedback(body: FeedbackIn):
     with tx() as conn, conn.cursor() as cur:
         cur.execute("SELECT id FROM event WHERE id=%s", (body.event_id,))
@@ -495,8 +612,17 @@ def _mask_name(name: str) -> str:
     return (name[:1] + "**") if name else "老人"
 
 
-@app.get("/api/elderly/{elderly_id}/daily-report")
-def daily_report(elderly_id: int, day: str | None = None):
+@app.get(
+    "/api/elderly/{elderly_id}/daily-report",
+    tags=["家属端"],
+    summary="安心日报（脱敏）",
+    description="家属端日报：统计当日活动与异常、生成中文摘要、姓名脱敏。老人 consent=0（未授权）时只返回受控提示，不返回事件明细。",
+    response_description="脱敏姓名、当日中文摘要、事件明细（未授权则为空）",
+)
+def daily_report(
+    elderly_id: int = Path(..., description="老人档案 ID"),
+    day: str | None = Query(None, description="统计日期 YYYY-MM-DD；默认今天"),
+):
     d = parse_date(day)
     with tx() as conn, conn.cursor() as cur:
         cur.execute("SELECT * FROM elderly WHERE id=%s", (elderly_id,))
@@ -562,8 +688,8 @@ def daily_report(elderly_id: int, day: str | None = None):
 
 
 # --------------------------------------------------------------------------- 看板 & 基线
-@app.get("/api/metrics/response")
-def response_metrics(day: str | None = None):
+@app.get("/api/metrics/response", tags=["社区看板"], summary="响应时效统计（社区看板）")
+def response_metrics(day: str | None = Query(None, description="统计日期 YYYY-MM-DD；默认今天")):
     d = parse_date(day)
     with tx() as conn, conn.cursor() as cur:
         cur.execute(
@@ -595,8 +721,13 @@ def response_metrics(day: str | None = None):
     }
 
 
-@app.post("/api/baseline/rebuild")
-def baseline_rebuild(day: str | None = None):
+@app.post(
+    "/api/baseline/rebuild",
+    tags=["社区看板"],
+    summary="重建行为基线",
+    description="按天统计每位老人的活动时长、常用区域、最长静止时长，写入 baseline 表。生产环境用每天 02:00 定时任务调用。",
+)
+def baseline_rebuild(day: str | None = Query(None, description="统计哪一天的数据；默认昨天")):
     """重建行为基线：统计指定日期（默认昨天）每位老人的活动时长/常用区域/最长静止。"""
     d = parse_date(day) if day else (date.today() - timedelta(days=1))
     built = []
@@ -656,7 +787,7 @@ def _is_placeholder(value: Any) -> bool:
     return (v.startswith("<") and v.endswith(">")) or v.startswith(("CHANGE_ME", "REPLACE_ME"))
 
 
-@app.get("/healthz")
+@app.get("/healthz", tags=["运维"], summary="健康检查（MySQL / Redis 连通性）")
 def healthz():
     out: dict[str, Any] = {
         "status": "ok",
@@ -684,7 +815,12 @@ def healthz():
     return out
 
 
-@app.post("/api/demo/reset")
+@app.post(
+    "/api/demo/reset",
+    tags=["运维"],
+    summary="重置演示数据（演示前调用）",
+    description="清空事件 / 工单 / 反馈表和 Redis 待办与去重键，保留老人档案与基线。DEMO_MODE=0 时禁用。",
+)
 def demo_reset():
     """演示前一键复位：清空事件/工单/反馈和 Redis 待办，保留老人档案与基线。
 
