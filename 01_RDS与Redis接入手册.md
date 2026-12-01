@@ -170,6 +170,8 @@ ssh -N -L 16379:<DCS内网地址>:6379 root@<ECS公网IP>
 | 接口整体卡 20—30 秒才报错 | Redis 连不上时 redis-py 默认重试约 27 秒 | `backend/main.py` 已关重试、2s 超时（实测 2 秒降级）；再核对 DCS 白名单 |
 | `Redis NOAUTH Authentication required` | 实例要密码 | 加 `REDIS_PASSWORD` |
 | `Redis ConnectionError: refused` | 地址端口错，或不在同一 VPC | 核对内网地址；用 ECS 试 |
+| `Name or service not known`（含 DCS 域名） | `REDIS_HOST` 填成了 `主机:6379`（DCS 控制台给的是一整个字符串） | `REDIS_HOST` 只填**冒号前的主机名**，端口单独放 `REDIS_PORT` |
+| 服务启动即崩：`invalid literal for int() ... '300REDIS_HOST=...'` | `.env` 最后一行没换行，追加内容粘到了上一行 | 整体重写 `.env`（或先补一个换行再追加），别连续 sed |
 | 偶发断连、超时 | 走了公网/隧道，不稳定 | 演示链路一律走内网 |
 
 ---
