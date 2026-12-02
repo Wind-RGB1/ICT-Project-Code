@@ -32,3 +32,5 @@ pytest-of-*/
 .security/
 .coverage
 htmlcov/
+coverage.json
+coverage.xml
