@@ -24,3 +24,11 @@ dist/
 # 演示录屏（体积大，走网盘）
 *.mp4
 *.mov
+
+# 测试与 Agent 临时产物
+pytest-of-*/
+.pytest_cache/
+.arts/
+.security/
+.coverage
+htmlcov/
