@@ -70,14 +70,60 @@ REDIS_CLIENT = redis.Redis(
 
 DEMO_MODE = os.getenv("DEMO_MODE", "1") == "1"
 
-# 分级规则：D2 起挪到 rules.json / 数据库，产品改阈值不用改代码
-RULES = {
-    "fall_conf_high": float(os.getenv("FALL_CONF_HIGH", "0.80")),
-    "fall_conf_mid": float(os.getenv("FALL_CONF_MID", "0.60")),
-    "static_seconds_emergency": int(os.getenv("STATIC_SECONDS_EMERGENCY", "600")),
-    "static_minutes_level1": int(os.getenv("STATIC_MINUTES_LEVEL1", "20")),
-    "dedup_window_seconds": int(os.getenv("DEDUP_WINDOW_SECONDS", "300")),
+# --------------------------------------------------------------------------- 告警阈值配置
+# 规则外置到 rules.json：算法/产品同学调阈值不用改代码、不用重新部署。
+# 优先级：rules.json（最高） > 环境变量 > 内置默认值。
+# 改完调用 POST /api/rules/reload 热加载，无需重启服务。
+RULES_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "rules.json")
+DEFAULT_RULES: dict[str, float] = {
+    "fall_conf_high": 0.80,            # 跌倒置信度 ≥ 该值 + 静止达标 → 三级紧急
+    "fall_conf_mid": 0.60,             # 跌倒置信度 ≥ 该值 → 二级关注
+    "static_seconds_emergency": 600,   # 三级紧急要求的静止时长（秒）
+    "static_minutes_level1": 20,       # 无跌倒但静止超过该分钟数 → 一级提醒
+    "dedup_window_seconds": 300,       # 同老人同类事件去重窗口（秒）
 }
+_RULE_CASTERS = {
+    "fall_conf_high": float,
+    "fall_conf_mid": float,
+    "static_seconds_emergency": int,
+    "static_minutes_level1": int,
+    "dedup_window_seconds": int,
+}
+_RULE_ENV = {
+    "fall_conf_high": "FALL_CONF_HIGH",
+    "fall_conf_mid": "FALL_CONF_MID",
+    "static_seconds_emergency": "STATIC_SECONDS_EMERGENCY",
+    "static_minutes_level1": "STATIC_MINUTES_LEVEL1",
+    "dedup_window_seconds": "DEDUP_WINDOW_SECONDS",
+}
+
+
+def _load_rules() -> dict[str, float]:
+    """按「内置默认值 → 环境变量 → rules.json」三层合并。"""
+    rules: dict[str, float] = dict(DEFAULT_RULES)
+
+    for key, env_name in _RULE_ENV.items():
+        raw = os.getenv(env_name)
+        if raw not in (None, ""):
+            try:
+                rules[key] = _RULE_CASTERS[key](raw)
+            except (TypeError, ValueError):
+                print(f"[rules] 环境变量 {env_name}={raw!r} 非法，已忽略")
+
+    if os.path.exists(RULES_PATH):
+        try:
+            with open(RULES_PATH, encoding="utf-8") as fh:
+                data = json.load(fh)
+            for key, caster in _RULE_CASTERS.items():
+                if key in data:
+                    rules[key] = caster(data[key])
+        except Exception as exc:  # noqa: BLE001 - 配置写错不能拖垮服务
+            print(f"[rules] 读取 {RULES_PATH} 失败，沿用默认/环境变量：{exc}")
+
+    return rules
+
+
+RULES = _load_rules()
 
 AREA_WORKER = {
     "living_room": "网格员-王",
@@ -813,6 +859,21 @@ def healthz():
             out["redis_error"] = str(exc)[:200]
     out["status"] = "ok" if out["mysql"] and out["redis"] else "degraded"
     return out
+
+
+@app.get("/api/rules", tags=["运维"], summary="查看当前告警阈值配置")
+def get_rules():
+    return {
+        "source": RULES_PATH if os.path.exists(RULES_PATH) else "内置默认值（rules.json 不存在）",
+        "rules": dict(RULES),
+    }
+
+
+@app.post("/api/rules/reload", tags=["运维"], summary="热加载 rules.json（调阈值不用重启服务）")
+def reload_rules():
+    global RULES
+    RULES = _load_rules()
+    return {"ok": True, "rules": dict(RULES)}
 
 
 @app.post(

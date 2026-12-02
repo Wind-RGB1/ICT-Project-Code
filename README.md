@@ -151,7 +151,7 @@ executing wsl --version ... CommandTimedOut (exit status 1)
 | POST | `/api/baseline/rebuild` | 重建行为基线 |
 | POST | `/api/demo/reset` | 一键重置演示数据（`DEMO_MODE=1`） |
 
-## 分级规则（当前实现，见 `main.py` 的 `grade()`）
+## 分级规则（阈值可在 `backend/rules.json` 里改，不用改代码）
 
 | 条件 | level |
 |---|---|
@@ -161,7 +161,17 @@ executing wsl --version ... CommandTimedOut (exit status 1)
 | 长时间静止，超过个人基线 1.5 倍（下限 20 分钟） | 1 提醒 |
 | 其余 | 0 不告警 |
 
-阈值全部走环境变量（`.env.example`），D2 起建议挪到 `rules.json`，让产品改阈值不用改代码。
+**阈值配置**：全部在 `backend/rules.json`（带中文说明字段），优先级 **rules.json > 环境变量 > 内置默认**。
+
+```bash
+# 改完不用重启，热加载即可（D2 已实测：改 5 分钟阈值 → 判级立刻变化）
+curl.exe -X POST http://<公网IP>/api/rules/reload
+
+# 查看当前生效的阈值与来源
+curl.exe http://<公网IP>/api/rules
+```
+
+改阈值后建议跑一遍 `python scripts/api_smoke.py --base-url http://<公网IP>` 回归。
 
 ## 上云怎么改（D1 下午干的活）
 

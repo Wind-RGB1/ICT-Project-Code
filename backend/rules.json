@@ -1,0 +1,16 @@
+{
+  "fall_conf_high": 0.80,
+  "fall_conf_mid": 0.60,
+  "static_seconds_emergency": 600,
+  "static_minutes_level1": 20,
+  "dedup_window_seconds": 300,
+
+  "_说明": {
+    "fall_conf_high": "跌倒置信度 ≥ 该值，且静止时长 ≥ static_seconds_emergency → 三级·紧急",
+    "fall_conf_mid": "跌倒置信度 ≥ 该值（但未达到紧急条件）→ 二级·关注；低于该值 → 一级·提醒",
+    "static_seconds_emergency": "判定三级紧急所需的静止时长（秒），默认 600 = 10 分钟",
+    "static_minutes_level1": "无跌倒但静止超过该分钟数 → 一级·提醒（会与个人基线取较大值）",
+    "dedup_window_seconds": "同一老人同一类型事件的去重窗口（秒），窗口内只建一单",
+    "_改法": "改完保存，然后调用 POST /api/rules/reload 热加载；或重启服务。修改后建议跑 python scripts/api_smoke.py 回归。"
+  }
+}
