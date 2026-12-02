@@ -18,6 +18,9 @@ logs/
 node_modules/
 dist/
 
+# IDE 配置（CodeArts Agent / VS Code）
+.vscode/
+
 # 演示录屏（体积大，走网盘）
 *.mp4
 *.mov
