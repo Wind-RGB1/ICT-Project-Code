@@ -72,6 +72,7 @@
     <div class="field">
       <label>处置结论</label>
       <select id="closeResult">
+        <option value="" selected>—— 请选择处置结论 ——</option>
         <option value="handled">属实，已处置</option>
         <option value="false_alarm">误报（数据回流）</option>
       </select>
@@ -175,7 +176,7 @@ function openClose(id) {
   currentTicket = id;
   document.getElementById("closeTitle").textContent = `处置工单 #${id}`;
   document.getElementById("closeNote").value = "";
-  document.getElementById("closeResult").value = "handled";
+  document.getElementById("closeResult").value = "";
   document.getElementById("closeMask").classList.add("show");
 }
 function hideClose() {
@@ -186,6 +187,15 @@ async function submitClose() {
   if (!currentTicket) return;
   const result = document.getElementById("closeResult").value;
   const note = document.getElementById("closeNote").value.trim();
+  // 强制选择结论：避免默认"属实"被误提交，导致误报数据没有回流
+  if (!result) {
+    toast("请先选择处置结论（属实 / 误报）", "err");
+    return;
+  }
+  if (!note) {
+    toast("请填写处置说明（会记录到工单，供追溯）", "err");
+    return;
+  }
   try {
     const r = await API.post(`/api/tickets/${currentTicket}/close`, {
       result, note, reporter: "网格员-王",
