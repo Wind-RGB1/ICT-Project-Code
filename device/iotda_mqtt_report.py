@@ -85,6 +85,9 @@ def main() -> int:
     ap.add_argument("--stay", type=int, default=0,
                     help="上报成功后保持连接多少秒（用于在控制台截图看到设备「在线」）")
     ap.add_argument("--tls", action="store_true", help="端口 8883 时使用")
+    ap.add_argument("--ipv4", action="store_true", default=True,
+                    help="强制 IPv4（默认开启；部分网络 IPv6 不通会导致连接超时）")
+    ap.add_argument("--ipv6", action="store_true", help="允许 IPv6（覆盖默认的强制 IPv4）")
     args = ap.parse_args()
 
     try:
@@ -92,6 +95,21 @@ def main() -> int:
     except ImportError:
         print("缺少 paho-mqtt：pip install paho-mqtt")
         return 2
+
+    # 部分校园网/移动网络 IPv6 不通，paho 会优先尝试 AAAA 记录导致超时。
+    # 这里只保留 IPv4 解析结果。
+    if args.ipv4 and not args.ipv6:
+        import socket as _socket
+
+        _orig_getaddrinfo = _socket.getaddrinfo
+
+        def _ipv4_only(host, port, family=0, type=0, proto=0, flags=0):
+            results = _orig_getaddrinfo(host, port, family, type, proto, flags)
+            v4 = [r for r in results if r[0] == _socket.AF_INET]
+            return v4 or results
+
+        _socket.getaddrinfo = _ipv4_only  # type: ignore[assignment]
+        print("[网络] 已强制 IPv4 解析")
 
     client_id, username, password, timestamp = make_credentials(
         args.device_id, args.secret, args.ts_mode, args.password_encoding, args.sign_type
