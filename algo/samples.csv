@@ -1,7 +1,9 @@
-elderly_id,area,static_seconds,label
-1001,living_room,720,fall
-1002,bedroom,3600,static
-1001,living_room,0,activity
-1003,bathroom,900,fall
-1002,kitchen,2400,static
-1001,bedroom,120,activity
+elderly_id,area,static_seconds,impact_g,tilt_deg,label
+1001,living_room,720,3.2,78,fall
+1002,bedroom,3600,0.3,10,static
+1001,living_room,0,0.2,5,activity
+1003,bathroom,900,2.7,69,fall
+1002,kitchen,2400,0.4,15,static
+1001,bedroom,120,1.1,20,activity
+1001,bathroom,45,1.9,58,activity
+1003,bedroom,660,2.6,72,fall
