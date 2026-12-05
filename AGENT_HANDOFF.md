@@ -146,3 +146,18 @@ python device\iotda_mqtt_report.py --host <MQTT地址> --port 8883 --tls \
   - `docs/设计文档骨架_v1.md`
 - 待办优先级：队友交付 > 录演示视频 > CodeArts 代码审查 > 阈值联调
 
+---
+
+## 11. 演示素材位置（2026-12-05）
+
+| 素材 | 路径 |
+|---|---|
+| 演示视频（定稿） | `D:\demo\elder-care-v1.mp4`（2:43） |
+| 演示视频（备用/修复前） | `D:\demo\elder-care-v0-raw.mp4`（3:05） |
+| 系统截图 | 仓库 `docs/screenshots/`（4 张页面 + 2 张 CodeArts 证据） |
+| 3 分钟演示脚本 | `docs/演示脚本_v1.0.md` |
+| PPT 骨架 | `docs/参赛PPT骨架_v1.pptx`（`docs/make_deck.py` 可重生成） |
+| 设计文档骨架 | `docs/设计文档骨架_v1.md` |
+
+> 视频不入 Git（`.gitignore` 忽略 mp4）；演示当天建议放一份到网盘/U 盘。
+
